@@ -188,6 +188,7 @@ async function viewPackage(repo, name) {
     ["Version", h("span.mono", info.version)],
     ["Repository", [repoTag(info.repo), info.found_in.length > 1 ? h("span.muted", " also in: ",
         info.found_in.filter(r => r !== info.repo).map(r => h("a", { href: pkgHash(r, name) }, r + " "))) : null]],
+    ["Architecture", info.arch ? h("span.mono", info.arch) : null],
     ["Description", info.desc],
     ["Upstream URL", info.url ? h("a", { href: info.url, rel: "noopener noreferrer" }, info.url) : null],
     ["Package base", info.base && info.base !== info.name ? info.base : null],
