@@ -21,7 +21,8 @@
   header h1 a { color: var(--fg); }
   form#search { display: flex; gap: .5rem; flex: 1; min-width: 260px; max-width: 640px; }
   input, select, button { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: .4rem .6rem; }
-  input[type=search] { flex: 1; }
+  input[type=search] { flex: 1 1 0; min-width: 0; }
+  select { min-width: 0; }
   button { cursor: pointer; }
   button.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
   button:disabled { opacity: .5; cursor: default; }
@@ -30,10 +31,10 @@
   .err { color: var(--err); }
   .mono { font-family: var(--mono); font-size: .9em; }
   table { border-collapse: collapse; width: 100%; }
-  td, th { text-align: left; vertical-align: top; padding: .35rem .6rem; border-bottom: 1px solid var(--line); }
+  td, th { text-align: left; vertical-align: top; padding: .35rem .6rem; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
   th { font-weight: 600; white-space: nowrap; }
   table.kv th { width: 11rem; color: var(--muted); font-weight: 500; }
-  .tag { display: inline-block; font-size: .8em; padding: 0 .45em; border-radius: 4px; background: var(--soft); border: 1px solid var(--line); margin-right: .3em; }
+  .tag { white-space: nowrap; display: inline-block; font-size: .8em; padding: 0 .45em; border-radius: 4px; background: var(--soft); border: 1px solid var(--line); margin-right: .3em; }
   .tag.testing { border-color: #d68b00; color: #d68b00; }
   ul.inline { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: .2rem .9rem; }
   h2 { margin: .2rem 0 .3rem; font-size: 1.5rem; }
@@ -48,6 +49,30 @@
   .crumbs { font-family: var(--mono); font-size: .9em; margin-bottom: .6rem; word-break: break-all; }
   .note { background: var(--soft); border: 1px solid var(--line); border-radius: 6px; padding: .7rem 1rem; }
   footer { text-align: center; padding: 1rem; font-size: .85em; }
+  html { -webkit-text-size-adjust: 100%; }
+
+  /* ---- narrow screens ---- */
+  @media (max-width: 640px) {
+    header { padding: .6rem .8rem; gap: .5rem; }
+    header h1 { font-size: 1.05rem; }
+    form#search { flex: 1 1 100%; min-width: 0; max-width: none; gap: .35rem; }
+    form#search select { flex: 0 1 6.5rem; }
+    form#search button { padding: .4rem .7rem; }
+    main { padding: .9rem .8rem 2rem; }
+    h2 { font-size: 1.3rem; overflow-wrap: anywhere; }
+    /* label/value tables: label above value */
+    table.kv tr { display: block; padding: .4rem 0; border-bottom: 1px solid var(--line); }
+    table.kv th, table.kv td { display: block; width: auto; padding: 0; border: 0; }
+    table.kv th { font-size: .85em; }
+    /* search results: name, version and repo on one line, description below */
+    table.results tr { display: block; padding: .45rem 0; border-bottom: 1px solid var(--line); }
+    table.results td { display: inline; padding: 0 .4rem 0 0; border: 0; }
+    table.results td.desc { display: block; padding-top: .1rem; color: var(--muted); }
+    .toolbar input[type=search] { flex: 1 1 100%; max-width: none; }
+    .files td { padding: .25rem .3rem; }
+    td.date { font-size: .85em; }
+    pre.view { padding: .6rem; font-size: .78em; }
+  }
 </style>
 </head>
 <body>
@@ -116,7 +141,7 @@ async function viewHome() {
         repos.map(r => h("tr",
           h("td", repoTag(r.repo)),
           h("td", r.packages.toLocaleString()),
-          h("td.muted", fmtDate(r.db_mtime)))))
+          h("td.muted.date", fmtDate(r.db_mtime)))))
     );
   } catch (e) { fail(e); }
 }
@@ -130,11 +155,11 @@ async function viewSearch(q, repo) {
     if (!d.results.length) return show(h("p", "No packages match ", h("b", q), "."));
     show(
       h("p.muted", d.total > d.results.length ? `Showing ${d.results.length} of ${d.total} matches.` : `${d.total} match${d.total === 1 ? "" : "es"}.`),
-      h("table", d.results.map(r => h("tr",
+      h("table.results", d.results.map(r => h("tr",
         h("td", h("a", { href: pkgHash(r.repo, r.name) }, h("b", r.name))),
         h("td.mono", r.version),
         h("td", repoTag(r.repo)),
-        h("td", r.desc || ""))))
+        h("td.desc", r.desc || ""))))
     );
   } catch (e) { fail(e); }
 }
