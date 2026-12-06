@@ -5,7 +5,8 @@ file lists, read from a local mirror's <repo>.files databases.
 Stdlib only. The *.files tarballs are indexed into SQLite; a background thread
 re-indexes a repo whenever its .files database changes on disk.
 
-Endpoints (all GET, JSON):
+Endpoints (all GET, JSON unless noted):
+  /                                          web client (index.html, no auth)
   /healthz                                   liveness (no auth)
   /repos                                     indexed repos, package counts
   /search?q=TEXT[&repo=R][&limit=N]          name/description substring search
@@ -351,6 +352,7 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "pkginfo/1.0"
     index: Index
     tokens: Tokens
+    page_path: str
 
     def log_message(self, fmt, *args):
         log.info("%s %s %s", self.address_string(), getattr(self, "client", "-"), fmt % args)
@@ -488,6 +490,21 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     out.addfile(m)
 
+    def serve_page(self):
+        """The bundled web client (static, no auth: its API calls are checked)."""
+        try:
+            with open(self.page_path, "rb") as f:
+                body = f.read()
+        except OSError:
+            return self.error(404, "web client not installed")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
     def do_HEAD(self):
         self.do_GET()
 
@@ -497,6 +514,8 @@ class Handler(BaseHTTPRequestHandler):
         qs = {k: v[-1] for k, v in parse_qs(url.query).items()}
         if parts == ["healthz"]:
             return self.send_json(200, {"ok": True})
+        if parts in ([], ["index.html"]):
+            return self.serve_page()
         if not self.authorized():
             return
         try:
@@ -552,6 +571,8 @@ def main():
     ap.add_argument("--db", default="/var/lib/pkginfo/index.sqlite")
     ap.add_argument("--tokens", default="/etc/pkginfo/tokens")
     ap.add_argument("--listen", default="127.0.0.1:8301", help="HOST:PORT")
+    ap.add_argument("--web", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "index.html"),
+                    help="web client page served at / (default: index.html next to this script)")
     ap.add_argument("--interval", type=int, default=60, help="seconds between mirror checks")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
@@ -559,7 +580,7 @@ def main():
     index = Index(args.db, args.mirror, args.arch)
     threading.Thread(target=index.run_forever, args=(args.interval,), daemon=True).start()
 
-    Handler.index, Handler.tokens = index, Tokens(args.tokens)
+    Handler.index, Handler.tokens, Handler.page_path = index, Tokens(args.tokens), args.web
     host, _, port = args.listen.rpartition(":")
     srv = ThreadingHTTPServer((host.strip("[]") or "0.0.0.0", int(port)), Handler)
     srv.daemon_threads = True

@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pkginfo</title>
+<style>
+  :root {
+    --bg: #fff; --fg: #1d2125; --muted: #66707a; --line: #dde1e5; --soft: #f4f6f8;
+    --accent: #1793d1; --accent-fg: #fff; --err: #c0392b; --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #16191c; --fg: #e3e6e8; --muted: #9aa3ab; --line: #2e3439; --soft: #1f2327; --accent: #4fb3e8; --accent-fg: #0b1a22; --err: #ff7b6b; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--fg); }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  header { display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; padding: .8rem 1.5rem; border-bottom: 1px solid var(--line); }
+  header h1 { margin: 0; font-size: 1.2rem; }
+  header h1 a { color: var(--fg); }
+  form#search { display: flex; gap: .5rem; flex: 1; min-width: 260px; max-width: 640px; }
+  input, select, button { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: .4rem .6rem; }
+  input[type=search] { flex: 1; }
+  button { cursor: pointer; }
+  button.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  main { max-width: 1100px; margin: 0 auto; padding: 1.2rem 1.5rem 3rem; }
+  .muted { color: var(--muted); }
+  .err { color: var(--err); }
+  .mono { font-family: var(--mono); font-size: .9em; }
+  table { border-collapse: collapse; width: 100%; }
+  td, th { text-align: left; vertical-align: top; padding: .35rem .6rem; border-bottom: 1px solid var(--line); }
+  th { font-weight: 600; white-space: nowrap; }
+  table.kv th { width: 11rem; color: var(--muted); font-weight: 500; }
+  .tag { display: inline-block; font-size: .8em; padding: 0 .45em; border-radius: 4px; background: var(--soft); border: 1px solid var(--line); margin-right: .3em; }
+  .tag.testing { border-color: #d68b00; color: #d68b00; }
+  ul.inline { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: .2rem .9rem; }
+  h2 { margin: .2rem 0 .3rem; font-size: 1.5rem; }
+  h3 { margin: 1.8rem 0 .6rem; font-size: 1.1rem; }
+  .toolbar { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; margin-bottom: .6rem; }
+  .toolbar input[type=search] { max-width: 360px; }
+  .files td { padding: .15rem .6rem; font-family: var(--mono); font-size: .85em; border: 0; }
+  .files tr:hover td { background: var(--soft); }
+  .files td.cb { width: 1.5rem; }
+  .files .dir { color: var(--muted); }
+  pre.view { background: var(--soft); border: 1px solid var(--line); border-radius: 6px; padding: .8rem 1rem; overflow: auto; font: .85em/1.45 var(--mono); max-height: 75vh; tab-size: 8; }
+  .crumbs { font-family: var(--mono); font-size: .9em; margin-bottom: .6rem; word-break: break-all; }
+  .note { background: var(--soft); border: 1px solid var(--line); border-radius: 6px; padding: .7rem 1rem; }
+  footer { text-align: center; padding: 1rem; font-size: .85em; }
+</style>
+</head>
+<body>
+<header>
+  <h1><a href="#/">pkginfo</a></h1>
+  <form id="search">
+    <input type="search" id="q" placeholder="Search packages…" autocomplete="off" autofocus>
+    <select id="repo" title="Repository"><option value="">all repos</option></select>
+    <button class="primary">Search</button>
+  </form>
+</header>
+<main id="main"></main>
+<footer class="muted" id="footer"></footer>
+
+<script>
+"use strict";
+const $ = (sel, el = document) => el.querySelector(sel);
+const main = $("#main");
+
+// Tiny DOM builder: h("tag.class", {attrs}, ...children). Text is always set via textContent (no HTML injection).
+function h(spec, attrs, ...kids) {
+  const [tag, ...cls] = spec.split(".");
+  const el = document.createElement(tag || "div");
+  if (cls.length) el.className = cls.join(" ");
+  if (attrs && (typeof attrs !== "object" || attrs instanceof Node || Array.isArray(attrs))) { kids.unshift(attrs); attrs = null; }
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (v !== undefined && v !== null && v !== false) el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const k of kids.flat(Infinity)) if (k !== null && k !== undefined && k !== false) el.append(k instanceof Node ? k : String(k));
+  return el;
+}
+
+const enc = encodeURIComponent;
+const encPath = p => p.split("/").map(enc).join("/");
+const isUnstable = r => /-(testing|staging|unstable)$/.test(r);
+const repoTag = r => h("span.tag" + (isUnstable(r) ? ".testing" : ""), r);
+const fmtSize = n => { if (n == null) return "?"; const u = ["B", "KiB", "MiB", "GiB"]; let i = 0; while (n >= 1024 && i < 3) { n /= 1024; i++; } return (i ? n.toFixed(1) : n) + " " + u[i]; };
+const fmtDate = s => s ? new Date(s * 1000).toISOString().replace("T", " ").slice(0, 16) + " UTC" : "?";
+const pkgHash = (repo, name, path) => `#/pkg/${enc(repo)}/${enc(name)}` + (path ? "/" + encPath(path) : "");
+
+async function api(path) {
+  const r = await fetch(path);
+  let body = null;
+  try { body = await r.json(); } catch { /* not JSON */ }
+  if (!r.ok) throw Object.assign(new Error((body && body.error) || r.statusText), { status: r.status });
+  return body;
+}
+
+function show(...nodes) { main.replaceChildren(...nodes); window.scrollTo(0, 0); }
+function loading(what) { show(h("p.muted", `Loading ${what}…`)); }
+function fail(e) { show(h("p.err", e.status === 404 ? "Not found: " + e.message : "Error: " + e.message)); }
+
+// ---------- views ----------
+
+async function viewHome() {
+  document.title = "pkginfo";
+  loading("repositories");
+  try {
+    const { repos } = await api("/repos");
+    const total = repos.reduce((a, r) => a + r.packages, 0);
+    show(
+      h("p", "Search Arch Linux packages, browse their files and fetch file contents straight from the mirror."),
+      h("h3", `Repositories (${total.toLocaleString()} packages)`),
+      h("table", h("tr", h("th", "Repo"), h("th", "Packages"), h("th", "Database updated")),
+        repos.map(r => h("tr",
+          h("td", repoTag(r.repo)),
+          h("td", r.packages.toLocaleString()),
+          h("td.muted", fmtDate(r.db_mtime)))))
+    );
+  } catch (e) { fail(e); }
+}
+
+async function viewSearch(q, repo) {
+  document.title = `${q} – pkginfo`;
+  $("#q").value = q;
+  loading("results");
+  try {
+    const d = await api(`/search?q=${enc(q)}&limit=200` + (repo ? `&repo=${enc(repo)}` : ""));
+    if (!d.results.length) return show(h("p", "No packages match ", h("b", q), "."));
+    show(
+      h("p.muted", d.total > d.results.length ? `Showing ${d.results.length} of ${d.total} matches.` : `${d.total} match${d.total === 1 ? "" : "es"}.`),
+      h("table", d.results.map(r => h("tr",
+        h("td", h("a", { href: pkgHash(r.repo, r.name) }, h("b", r.name))),
+        h("td.mono", r.version),
+        h("td", repoTag(r.repo)),
+        h("td", r.desc || ""))))
+    );
+  } catch (e) { fail(e); }
+}
+
+// A dependency like "glibc>=2.40" or "python-foo: optional reason" -> link to the bare name.
+function depLink(dep) {
+  const m = dep.match(/^([^<>=:\s]+)(.*)$/);
+  if (!m) return dep;
+  return h("span", h("a", { href: `#/name/${enc(m[1])}` }, m[1]), h("span.muted", m[2]));
+}
+
+async function viewPackage(repo, name) {
+  document.title = `${name} – pkginfo`;
+  loading(name);
+  let info, files;
+  try {
+    [info, files] = await Promise.all([
+      api(`/packages/${enc(name)}?repo=${enc(repo)}`),
+      api(`/packages/${enc(name)}/files?repo=${enc(repo)}`),
+    ]);
+  } catch (e) { return fail(e); }
+
+  const list = (key, link) => (info[key] && info[key].length)
+    ? h("ul.inline", info[key].map(x => h("li", link ? depLink(x) : x))) : null;
+  const rows = [
+    ["Version", h("span.mono", info.version)],
+    ["Repository", [repoTag(info.repo), info.found_in.length > 1 ? h("span.muted", " also in: ",
+        info.found_in.filter(r => r !== info.repo).map(r => h("a", { href: pkgHash(r, name) }, r + " "))) : null]],
+    ["Description", info.desc],
+    ["Upstream URL", info.url ? h("a", { href: info.url, rel: "noopener noreferrer" }, info.url) : null],
+    ["Package base", info.base && info.base !== info.name ? info.base : null],
+    ["Licenses", list("licenses")],
+    ["Groups", list("groups")],
+    ["Provides", list("provides")],
+    ["Depends on", list("depends", true)],
+    ["Optional deps", list("optdepends", true)],
+    ["Make deps", list("makedepends", true)],
+    ["Check deps", list("checkdepends", true)],
+    ["Conflicts", list("conflicts", true)],
+    ["Replaces", list("replaces", true)],
+    ["Download size", fmtSize(info.csize)],
+    ["Installed size", fmtSize(info.isize)],
+    ["Packager", info.packager],
+    ["Build date", fmtDate(info.builddate)],
+    ["Package file", h("span.mono", info.filename)],
+    ["SHA-256", h("span.mono", info.sha256sum)],
+  ].filter(([, v]) => v !== null && v !== undefined && v !== "");
+
+  show(
+    h("h2", info.name),
+    h("table.kv", rows.map(([k, v]) => h("tr", h("th", k), h("td", v)))),
+    h("h3", `Files (${files.count.toLocaleString()})`),
+    fileBrowser(repo, name, files.files)
+  );
+}
+
+const META_FILES = [".PKGINFO", ".BUILDINFO", ".MTREE", ".INSTALL"];
+const MAX_ROWS = 2000;
+
+function fileBrowser(repo, name, files) {
+  const selected = new Set();
+  const all = [...files, ...META_FILES];
+  const filter = h("input", { type: "search", placeholder: "Filter files (substring)…" });
+  const count = h("span.muted");
+  const dlBtn = h("button.primary", { disabled: true, onclick: download }, "Download selected");
+  const fmt = h("select", h("option", { value: "tar.gz" }, "tar.gz"), h("option", { value: "tar" }, "tar"));
+  const clearBtn = h("button", { onclick: () => { selected.clear(); render(); } }, "Clear");
+  const tbody = h("tbody");
+
+  function download() {
+    const q = [...selected].map(p => "path=" + enc(p)).join("&");
+    location.href = `/packages/${enc(name)}/archive?${q}&format=${fmt.value}&repo=${enc(repo)}`;
+  }
+  function render() {
+    const f = filter.value.trim().toLowerCase();
+    const shown = f ? all.filter(p => p.toLowerCase().includes(f)) : all;
+    const rows = shown.slice(0, MAX_ROWS).map(p => {
+      const isDir = p.endsWith("/");
+      const cb = h("input", { type: "checkbox", checked: selected.has(p), title: isDir ? "Select whole directory" : "Select file",
+        onchange: e => { e.target.checked ? selected.add(p) : selected.delete(p); update(); } });
+      return h("tr",
+        h("td.cb", cb),
+        h("td", isDir ? h("span.dir", p) : h("a", { href: pkgHash(repo, name, p) }, p)));
+    });
+    tbody.replaceChildren(...rows);
+    count.textContent = shown.length > MAX_ROWS
+      ? `showing ${MAX_ROWS.toLocaleString()} of ${shown.length.toLocaleString()} (narrow the filter)`
+      : `${shown.length.toLocaleString()} entries`;
+    update();
+  }
+  function update() {
+    dlBtn.disabled = selected.size === 0;
+    dlBtn.textContent = selected.size ? `Download ${selected.size} selected` : "Download selected";
+  }
+  let t;
+  filter.addEventListener("input", () => { clearTimeout(t); t = setTimeout(render, 120); });
+  render();
+  return h("div",
+    h("div.toolbar", filter, count),
+    h("div.toolbar", dlBtn, fmt, clearBtn, h("span.muted", "Directories download with everything under them.")),
+    h("table.files", tbody));
+}
+
+const PREVIEW_MAX = 2 * 1024 * 1024;
+
+async function viewFile(repo, name, path) {
+  document.title = `${path} – ${name} – pkginfo`;
+  const url = `/packages/${enc(name)}/files/${encPath(path)}?repo=${enc(repo)}`;
+  const crumbs = h("div.crumbs", h("a", { href: pkgHash(repo, name) }, name), " / ", path);
+  show(crumbs, h("p.muted", "Extracting from the package… (large packages can take a while)"));
+  let r;
+  try { r = await fetch(url); } catch (e) { return fail(e); }
+  if (!r.ok) {
+    let msg = r.statusText; try { msg = (await r.json()).error; } catch {}
+    return show(crumbs, h("p.err", msg));
+  }
+  const size = +r.headers.get("Content-Length");
+  const mode = r.headers.get("X-File-Mode");
+  // fetch() followed a symlink redirect if the final URL differs.
+  const finalPath = decodeURIComponent(new URL(r.url).pathname.split("/files/").slice(1).join("/files/"));
+  const meta = h("p.muted",
+    fmtSize(size), mode ? `, mode ${mode}` : "",
+    finalPath && finalPath !== path ? [", symlink to ", h("a", { href: pkgHash(repo, name, finalPath) }, finalPath)] : "",
+    " · ", h("a", { href: url, download: path.split("/").pop() }, "download"),
+    " · ", h("a", { href: url, target: "_blank" }, "raw"));
+  if (size > PREVIEW_MAX) { r.body && r.body.cancel(); return show(crumbs, meta, h("p.note", "Too large to preview; use download.")); }
+  const buf = new Uint8Array(await r.arrayBuffer());
+  let text = null;
+  if (!buf.subarray(0, 8192).includes(0)) {
+    try { text = new TextDecoder("utf-8", { fatal: true }).decode(buf); } catch { /* binary */ }
+  }
+  if (path.endsWith(".gz") || path.endsWith(".zst") || path.endsWith(".xz")) text = null;
+  show(crumbs, meta, text !== null ? h("pre.view", text) : h("p.note", "Binary file; use download."));
+}
+
+// Dependency links point at a bare name; resolve it (also catches virtual provides via search).
+async function viewName(name) {
+  loading(name);
+  try {
+    const p = await api(`/packages/${enc(name)}`);
+    location.replace(pkgHash(p.repo, p.name));
+  } catch (e) {
+    if (e.status !== 404) return fail(e);
+    show(h("p", h("b", name), " is not a package name: it is a virtual dependency (a shared library " +
+      "or a \"provides\" entry) satisfied by some other package."));
+  }
+}
+
+// ---------- routing ----------
+
+function route() {
+  const parts = location.hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent);
+  const repo = $("#repo").value;
+  if (parts[0] === "search" && parts[1]) return viewSearch(parts.slice(1).join("/"), repo);
+  if (parts[0] === "name" && parts[1]) return viewName(parts[1]);
+  if (parts[0] === "pkg" && parts.length >= 3) {
+    if (parts.length === 3) return viewPackage(parts[1], parts[2]);
+    return viewFile(parts[1], parts[2], parts.slice(3).join("/"));
+  }
+  return viewHome();
+}
+
+$("#search").addEventListener("submit", e => {
+  e.preventDefault();
+  const q = $("#q").value.trim();
+  if (q) { const h = `#/search/${enc(q)}`; location.hash === h ? route() : (location.hash = h); }
+});
+$("#repo").addEventListener("change", () => { if (location.hash.startsWith("#/search/")) route(); });
+window.addEventListener("hashchange", route);
+
+api("/repos").then(({ repos }) => {
+  for (const r of repos) $("#repo").append(h("option", { value: r.repo }, r.repo));
+  $("#footer").append("API: ", h("a", { href: "https://github.com/hjalves/pkginfo#api" }, "documentation"));
+}).catch(() => {});
+route();
+</script>
+</body>
+</html>
