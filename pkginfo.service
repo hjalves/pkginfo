@@ -1,0 +1,19 @@
+[Unit]
+Description=pkginfo - Arch Linux package info/file-list API over the local mirror
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 /opt/pkginfo/pkginfo.py --mirror /srv/www/archlinux --db /var/lib/pkginfo/index.sqlite --listen 0.0.0.0:8301
+DynamicUser=yes
+StateDirectory=pkginfo
+Restart=on-failure
+RestartSec=5
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+ReadOnlyPaths=/srv/www/archlinux
+
+[Install]
+WantedBy=multi-user.target
